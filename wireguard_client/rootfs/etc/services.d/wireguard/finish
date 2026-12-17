@@ -1,0 +1,15 @@
+#!/usr/bin/env bashio
+# ==============================================================================
+# Remove the interface (it lives in the host network, not in the container),
+# then take down the container if the service failed.
+# ==============================================================================
+
+ip link del wgclient0 2> /dev/null || true
+
+declare APP_EXIT_CODE=${1}
+
+if [[ "${APP_EXIT_CODE}" -ne 0 ]] && [[ "${APP_EXIT_CODE}" -ne 256 ]]; then
+    bashio::log.warning "Halt app with exit code ${APP_EXIT_CODE}"
+    echo "${APP_EXIT_CODE}" > /run/s6-linux-init-container-results/exitcode
+    exec /run/s6/basedir/bin/halt
+fi

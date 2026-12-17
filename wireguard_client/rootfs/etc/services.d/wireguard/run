@@ -1,0 +1,99 @@
+#!/usr/bin/with-contenv bashio
+# shellcheck shell=bash
+# ==============================================================================
+# Create the WireGuard interface, then watch the handshake.
+# No wg-quick: no DNS changes, no iptables, no default route.
+# ==============================================================================
+set -e
+
+# Own interface name, so we never touch a wg0 that belongs to something else.
+readonly IFACE=wgclient0
+# WireGuard re-handshakes every 2 minutes on a live tunnel.
+readonly STALE=180
+
+bashio::config.require 'private_key'
+bashio::config.require 'address'
+bashio::config.require 'peer_public_key'
+bashio::config.require 'peer_endpoint'
+
+address=$(bashio::config 'address')
+peer=$(bashio::config 'peer_public_key')
+endpoint=$(bashio::config 'peer_endpoint')
+keepalive=$(bashio::config 'persistent_keepalive')
+mtu=$(bashio::config 'mtu')
+
+allowed=()
+for cidr in $(bashio::config 'allowed_ips'); do
+    case "${cidr}" in
+        0.0.0.0/0 | ::/0)
+            bashio::exit.nok "allowed_ips ${cidr}: full tunnel is not supported, list only the networks to reach"
+            ;;
+    esac
+    allowed+=("${cidr}")
+done
+if [[ ${#allowed[@]} -eq 0 ]]; then
+    bashio::exit.nok "allowed_ips is empty: list the networks to reach through the tunnel"
+fi
+
+# Keys go to wg through files that only live until wg has read them.
+umask 077
+keydir=$(mktemp -d)
+bashio::config 'private_key' > "${keydir}/private"
+iface_args=(private-key "${keydir}/private")
+if bashio::config.has_value 'listen_port'; then
+    iface_args+=(listen-port "$(bashio::config 'listen_port')")
+fi
+peer_args=(
+    peer "${peer}"
+    endpoint "${endpoint}"
+    persistent-keepalive "${keepalive}"
+    allowed-ips "$(IFS=,; echo "${allowed[*]}")"
+)
+if bashio::config.has_value 'peer_preshared_key'; then
+    bashio::config 'peer_preshared_key' > "${keydir}/psk"
+    peer_args+=(preshared-key "${keydir}/psk")
+fi
+
+# Host network: an interface left over from an unclean stop survives, start clean.
+ip link del "${IFACE}" 2> /dev/null || true
+ip link add "${IFACE}" type wireguard
+if ! wg set "${IFACE}" "${iface_args[@]}" "${peer_args[@]}"; then
+    rm -rf "${keydir}"
+    bashio::exit.nok "wg set failed: check the keys and the endpoint"
+fi
+rm -rf "${keydir}"
+
+ip address add "${address}" dev "${IFACE}"
+ip link set "${IFACE}" mtu "${mtu}" up
+for cidr in "${allowed[@]}"; do
+    ip route replace "${cidr}" dev "${IFACE}"
+done
+
+bashio::log.info "${IFACE} up: ${address}, peer ${endpoint}, routing ${allowed[*]}"
+if [[ "${keepalive}" -eq 0 ]]; then
+    bashio::log.info "persistent_keepalive is 0: the handshake status below only updates when there is traffic"
+fi
+
+state=""
+while true; do
+    sleep 30
+    last=$(wg show "${IFACE}" latest-handshakes | awk '{print $2}')
+    now=$(date +%s)
+    if [[ "${last:-0}" -gt 0 ]] && (( now - last < STALE )); then
+        new=up
+    else
+        new=down
+    fi
+    if [[ "${new}" != "${state}" ]]; then
+        if [[ "${new}" == up ]]; then
+            bashio::log.info "Handshake with peer OK"
+        else
+            bashio::log.warning "No handshake with peer for over ${STALE}s"
+        fi
+        state=${new}
+    fi
+    # While down, set the endpoint again: re-resolves a hostname whose IP changed.
+    if [[ "${new}" == down ]]; then
+        wg set "${IFACE}" peer "${peer}" endpoint "${endpoint}" 2> /dev/null || true
+    fi
+done

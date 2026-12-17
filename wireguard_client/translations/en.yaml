@@ -1,0 +1,28 @@
+configuration:
+  private_key:
+    name: Private key
+    description: This client's WireGuard private key.
+  address:
+    name: Address
+    description: This client's tunnel address with prefix, e.g. 10.0.16.123/32.
+  peer_public_key:
+    name: Peer public key
+    description: The server's WireGuard public key.
+  peer_preshared_key:
+    name: Peer preshared key
+    description: Optional preshared key, if the server uses one.
+  peer_endpoint:
+    name: Peer endpoint
+    description: The server's host:port, e.g. vpn.example.com:51820.
+  allowed_ips:
+    name: Allowed IPs
+    description: Networks reached through the tunnel, e.g. 10.0.16.0/24. Only these are routed into it and accepted from it. Full tunnel (0.0.0.0/0) is not supported.
+  persistent_keepalive:
+    name: Persistent keepalive
+    description: Seconds between keepalives, keeps the tunnel reachable from the server side through NAT. 0 turns it off.
+  mtu:
+    name: MTU
+    description: Interface MTU.
+  listen_port:
+    name: Listen port
+    description: Optional fixed UDP port for this client. Random if not set.
