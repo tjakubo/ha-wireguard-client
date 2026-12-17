@@ -49,8 +49,14 @@ peer_args=(
     persistent-keepalive "${keepalive}"
     allowed-ips "$(IFS=,; echo "${allowed[*]}")"
 )
+# Empty means no preshared key; the form allows empty, so check the length here.
 if bashio::config.has_value 'peer_preshared_key'; then
-    bashio::config 'peer_preshared_key' > "${keydir}/psk"
+    if [[ "$(bashio::config 'peer_preshared_key')" =~ ^[A-Za-z0-9+/]{43}=$ ]]; then
+        bashio::config 'peer_preshared_key' > "${keydir}/psk"
+    else
+        rm -rf "${keydir}"
+        bashio::exit.nok "peer_preshared_key must be a 44-character WireGuard key, or empty"
+    fi
     peer_args+=(preshared-key "${keydir}/psk")
 fi
 
@@ -74,21 +80,34 @@ if [[ "${keepalive}" -eq 0 ]]; then
     bashio::log.info "persistent_keepalive is 0: the handshake status below only updates when there is traffic"
 fi
 
+started=$(date +%s)
 state=""
 while true; do
     sleep 30
     last=$(wg show "${IFACE}" latest-handshakes | awk '{print $2}')
+    last=${last:-0}
     now=$(date +%s)
-    if [[ "${last:-0}" -gt 0 ]] && (( now - last < STALE )); then
-        new=up
+    # Before the first handshake, count from the start of the app.
+    if [[ "${last}" -gt 0 ]]; then
+        age=$(( now - last ))
     else
+        age=$(( now - started ))
+    fi
+    if [[ "${last}" -gt 0 ]] && (( age < STALE )); then
+        new=up
+    elif (( age >= STALE )); then
         new=down
+    else
+        # Still starting: no handshake yet, but not long enough to call it down.
+        continue
     fi
     if [[ "${new}" != "${state}" ]]; then
         if [[ "${new}" == up ]]; then
             bashio::log.info "Handshake with peer OK"
+        elif [[ "${last}" -gt 0 ]]; then
+            bashio::log.warning "No handshake with peer for ${age}s"
         else
-            bashio::log.warning "No handshake with peer for over ${STALE}s"
+            bashio::log.warning "No handshake with peer since start (${age}s)"
         fi
         state=${new}
     fi

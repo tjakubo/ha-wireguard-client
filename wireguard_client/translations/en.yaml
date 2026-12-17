@@ -10,7 +10,7 @@ configuration:
     description: The server's WireGuard public key.
   peer_preshared_key:
     name: Peer preshared key
-    description: Optional preshared key, if the server uses one.
+    description: Preshared key, if the server uses one. Leave empty otherwise.
   peer_endpoint:
     name: Peer endpoint
     description: The server's host:port, e.g. vpn.example.com:51820.
